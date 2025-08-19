@@ -1,0 +1,17 @@
+# Object Detection Server Dependencies
+aiohttp==3.9.1
+aiohttp-cors==0.7.0
+aiortc==1.6.0
+opencv-python==4.8.1.78
+numpy==1.24.3
+onnxruntime==1.16.3
+
+# Optional: GPU support (uncomment if needed)
+# onnxruntime-gpu==1.16.3
+
+# Optional: For model download and generation
+ultralytics>=8.0.0
+
+# Development dependencies
+pytest==7.4.3
+pytest-asyncio==0.21.1

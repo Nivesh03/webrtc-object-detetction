@@ -27,6 +27,14 @@ export interface PerformanceMetrics {
   bandwidth: number
 }
 
+export type DetectionMode = 'wasm' | 'server'
+
+export interface ServerDetectionConfig {
+  serverUrl: string
+  websocketUrl: string
+  webrtcUrl: string
+}
+
 // COCO class names for MobileNet-SSD
 const COCO_CLASSES = [
   'person',
@@ -116,61 +124,36 @@ class ObjectDetectionService {
   private isInitialized = false
   private isInitializing = false
   private useCocoSsd = true // Use the more reliable COCO-SSD package
+  private mode: DetectionMode = 'wasm'
+  private serverConfig: ServerDetectionConfig = {
+    serverUrl: 'http://localhost:8080',
+    websocketUrl: 'ws://localhost:8080/ws',
+    webrtcUrl: 'http://localhost:8080/offer'
+  }
+  private websocket: WebSocket | null = null
+  private peerConnection: RTCPeerConnection | null = null
+  private detectionCallbacks: Map<string, (result: DetectionResult) => void> = new Map()
+  private frameCounter = 0
 
-  async initialize(): Promise<void> {
+  async initialize(mode: DetectionMode = 'wasm', serverConfig?: Partial<ServerDetectionConfig>): Promise<void> {
     if (this.isInitialized || this.isInitializing) {
       return
     }
 
     this.isInitializing = true
+    this.mode = mode
+
+    if (serverConfig) {
+      this.serverConfig = { ...this.serverConfig, ...serverConfig }
+    }
 
     try {
-      console.log('Initializing TensorFlow.js WASM backend...')
-
-      // Set WASM backend
-      await tf.setBackend('wasm')
-      await tf.ready()
-
-      console.log('TensorFlow.js backend:', tf.getBackend())
-
-      if (this.useCocoSsd) {
-        console.log('Loading COCO-SSD model...')
-
-        // Load the COCO-SSD model (more reliable for web)
-        this.model = await cocoSsd.load({
-          base: 'mobilenet_v2', // Use MobileNet v2 for better performance
-          modelUrl: undefined, // Use default model
-        })
-
-        console.log('COCO-SSD model loaded successfully')
+      if (mode === 'server') {
+        console.log('Initializing server-based object detection...')
+        await this.initializeServerMode()
       } else {
-        console.log('Loading MobileNet-SSD model from TensorFlow Hub...')
-
-        // Fallback to direct TensorFlow Hub model
-        const modelUrl =
-          'https://tfhub.dev/tensorflow/tfjs-model/ssd_mobilenet_v1/1/default/1'
-
-        this.model = await tf.loadGraphModel(modelUrl, {
-          fromTFHub: true,
-        })
-
-        console.log('Model loaded successfully')
-        console.log(
-          'Model inputs:',
-          (this.model as tf.GraphModel).inputs.map((input) => ({
-            name: input.name,
-            shape: input.shape,
-            dtype: input.dtype,
-          })),
-        )
-        console.log(
-          'Model outputs:',
-          (this.model as tf.GraphModel).outputs.map((output) => ({
-            name: output.name,
-            shape: output.shape,
-            dtype: output.dtype,
-          })),
-        )
+        console.log('Initializing WASM-based object detection...')
+        await this.initializeWasmMode()
       }
 
       this.isInitialized = true
@@ -182,13 +165,150 @@ class ObjectDetectionService {
     }
   }
 
+  private async initializeWasmMode(): Promise<void> {
+    console.log('Initializing TensorFlow.js WASM backend...')
+
+    // Set WASM backend
+    await tf.setBackend('wasm')
+    await tf.ready()
+
+    console.log('TensorFlow.js backend:', tf.getBackend())
+
+    if (this.useCocoSsd) {
+      console.log('Loading COCO-SSD model...')
+
+      // Load the COCO-SSD model (more reliable for web)
+      this.model = await cocoSsd.load({
+        base: 'mobilenet_v2', // Use MobileNet v2 for better performance
+        modelUrl: undefined, // Use default model
+      })
+
+      console.log('COCO-SSD model loaded successfully')
+    } else {
+      console.log('Loading MobileNet-SSD model from TensorFlow Hub...')
+
+      // Fallback to direct TensorFlow Hub model
+      const modelUrl =
+        'https://tfhub.dev/tensorflow/tfjs-model/ssd_mobilenet_v1/1/default/1'
+
+      this.model = await tf.loadGraphModel(modelUrl, {
+        fromTFHub: true,
+      })
+
+      console.log('Model loaded successfully')
+    }
+  }
+
+  private async initializeServerMode(): Promise<void> {
+    // Check if server is available
+    try {
+      const response = await fetch(`${this.serverConfig.serverUrl}/health`)
+      const health = await response.json()
+      console.log('Server health:', health)
+      
+      if (!health.detector_ready) {
+        console.warn('Server detector not ready, but continuing...')
+      }
+    } catch (error) {
+      console.error('Server not available:', error)
+      throw new Error('Detection server is not available. Please start the server first.')
+    }
+
+    // Initialize WebSocket connection for receiving detection results
+    await this.initializeWebSocket()
+    
+    console.log('Server-based object detection initialized')
+  }
+
+  private async initializeWebSocket(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.websocket = new WebSocket(this.serverConfig.websocketUrl)
+      
+      this.websocket.onopen = () => {
+        console.log('WebSocket connected to detection server')
+        resolve()
+      }
+      
+      this.websocket.onmessage = (event) => {
+        try {
+          const result: DetectionResult = JSON.parse(event.data)
+          console.log('Received detection result:', result)
+          
+          // Call the callback for this frame
+          const callback = this.detectionCallbacks.get(result.frame_id.toString())
+          if (callback) {
+            callback(result)
+            this.detectionCallbacks.delete(result.frame_id.toString())
+          }
+        } catch (error) {
+          console.error('Failed to parse detection result:', error)
+        }
+      }
+      
+      this.websocket.onerror = (error) => {
+        console.error('WebSocket error:', error)
+        reject(error)
+      }
+      
+      this.websocket.onclose = () => {
+        console.log('WebSocket disconnected')
+        this.websocket = null
+      }
+    })
+  }
+
   async detect(
     imageElement: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement,
     frameId: string | number,
     captureTs: number,
   ): Promise<DetectionResult> {
-    if (!this.isInitialized || !this.model) {
+    if (!this.isInitialized) {
       throw new Error('Object detection service not initialized')
+    }
+
+    if (this.mode === 'server') {
+      return this.detectServer(imageElement, frameId, captureTs)
+    } else {
+      return this.detectWasm(imageElement, frameId, captureTs)
+    }
+  }
+
+  private async detectServer(
+    imageElement: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement,
+    frameId: string | number,
+    captureTs: number,
+  ): Promise<DetectionResult> {
+    // For server mode, we need to send the frame via WebRTC
+    // This is a simplified implementation - in practice, you'd set up WebRTC data channels
+    // For now, we'll return a promise that resolves when the server sends back results
+    
+    return new Promise((resolve) => {
+      // Store the callback for this frame
+      this.detectionCallbacks.set(frameId.toString(), resolve)
+      
+      // Set a timeout in case the server doesn't respond
+      setTimeout(() => {
+        if (this.detectionCallbacks.has(frameId.toString())) {
+          this.detectionCallbacks.delete(frameId.toString())
+          resolve({
+            frame_id: frameId,
+            capture_ts: captureTs,
+            recv_ts: Date.now(),
+            inference_ts: Date.now(),
+            detections: []
+          })
+        }
+      }, 5000) // 5 second timeout
+    })
+  }
+
+  private async detectWasm(
+    imageElement: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement,
+    frameId: string | number,
+    captureTs: number,
+  ): Promise<DetectionResult> {
+    if (!this.model) {
+      throw new Error('WASM model not loaded')
     }
 
     const recvTs = Date.now()
@@ -420,21 +540,135 @@ class ObjectDetectionService {
     }
   }
 
+  async setupWebRTCForServer(videoElement: HTMLVideoElement): Promise<void> {
+    if (this.mode !== 'server') {
+      throw new Error('WebRTC setup only available in server mode')
+    }
+
+    try {
+      // Create peer connection
+      this.peerConnection = new RTCPeerConnection({
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' }
+        ]
+      })
+
+      // Get video stream from video element
+      const stream = (videoElement as any).captureStream ? 
+        (videoElement as any).captureStream() : 
+        (videoElement as any).mozCaptureStream()
+
+      if (!stream) {
+        throw new Error('Cannot capture stream from video element')
+      }
+
+      // Add video track to peer connection
+      stream.getTracks().forEach((track: MediaStreamTrack) => {
+        this.peerConnection!.addTrack(track, stream)
+      })
+
+      // Create offer
+      const offer = await this.peerConnection.createOffer()
+      await this.peerConnection.setLocalDescription(offer)
+
+      // Send offer to server
+      const response = await fetch(this.serverConfig.webrtcUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sdp: offer.sdp,
+          type: offer.type
+        })
+      })
+
+      const answer = await response.json()
+      
+      // Set remote description
+      await this.peerConnection.setRemoteDescription(new RTCSessionDescription(answer))
+
+      console.log('WebRTC connection established with server')
+    } catch (error) {
+      console.error('Failed to setup WebRTC:', error)
+      throw error
+    }
+  }
+
+  getMode(): DetectionMode {
+    return this.mode
+  }
+
   isReady(): boolean {
-    return this.isInitialized && this.model !== null
+    if (this.mode === 'server') {
+      return this.isInitialized && this.websocket !== null
+    } else {
+      return this.isInitialized && this.model !== null
+    }
   }
 
   dispose(): void {
+    // Close WebSocket
+    if (this.websocket) {
+      this.websocket.close()
+      this.websocket = null
+    }
+
+    // Close WebRTC connection
+    if (this.peerConnection) {
+      this.peerConnection.close()
+      this.peerConnection = null
+    }
+
+    // Clear callbacks
+    this.detectionCallbacks.clear()
+
+    // Dispose WASM model
     if (this.model) {
       this.model.dispose()
       this.model = null
     }
+    
     this.isInitialized = false
   }
 }
 
 // Singleton instance
 export const objectDetectionService = new ObjectDetectionService()
+
+// Server mode utilities
+export class ServerModeDetectionService {
+  private static instance: ObjectDetectionService | null = null
+
+  static async create(serverConfig?: Partial<ServerDetectionConfig>): Promise<ObjectDetectionService> {
+    if (!this.instance) {
+      this.instance = new ObjectDetectionService()
+      await this.instance.initialize('server', serverConfig)
+    }
+    return this.instance
+  }
+
+  static getInstance(): ObjectDetectionService | null {
+    return this.instance
+  }
+
+  static dispose(): void {
+    if (this.instance) {
+      this.instance.dispose()
+      this.instance = null
+    }
+  }
+}
+
+// Utility function to create detection service based on mode
+export async function createDetectionService(
+  mode: DetectionMode = 'wasm',
+  serverConfig?: Partial<ServerDetectionConfig>
+): Promise<ObjectDetectionService> {
+  const service = new ObjectDetectionService()
+  await service.initialize(mode, serverConfig)
+  return service
+}
 
 // Enhanced performance tracking utilities
 export class PerformanceTracker {
