@@ -109,9 +109,9 @@ export class DetectionModeManager {
 
   async testServerConnection(serverConfig?: Partial<ServerDetectionConfig>): Promise<boolean> {
     const config = {
-      serverUrl: 'http://localhost:8080',
-      websocketUrl: 'ws://localhost:8080/ws',
-      webrtcUrl: 'http://localhost:8080/offer',
+      serverUrl: 'http://localhost:8081',
+      websocketUrl: 'ws://localhost:8081/ws',
+      webrtcUrl: 'http://localhost:8081/offer',
       ...serverConfig
     }
 

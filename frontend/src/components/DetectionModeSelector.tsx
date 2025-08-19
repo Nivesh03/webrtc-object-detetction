@@ -46,9 +46,9 @@ export const DetectionModeSelector: React.FC<DetectionModeSelectorProps> = ({
         mode: selectedMode,
         autoFallback: true,
         serverConfig: {
-          serverUrl: 'http://localhost:8080',
-          websocketUrl: 'ws://localhost:8080/ws',
-          webrtcUrl: 'http://localhost:8080/offer',
+          serverUrl: 'http://localhost:8081',
+          websocketUrl: 'ws://localhost:8081/ws',
+          webrtcUrl: 'http://localhost:8081/offer',
         },
       }
 
@@ -73,9 +73,9 @@ export const DetectionModeSelector: React.FC<DetectionModeSelectorProps> = ({
 
     try {
       await detectionModeManager.switchMode(newMode, {
-        serverUrl: 'http://localhost:8080',
-        websocketUrl: 'ws://localhost:8080/ws',
-        webrtcUrl: 'http://localhost:8080/offer',
+        serverUrl: 'http://localhost:8081',
+        websocketUrl: 'ws://localhost:8081/ws',
+        webrtcUrl: 'http://localhost:8081/offer',
       })
 
       setCurrentMode(newMode)

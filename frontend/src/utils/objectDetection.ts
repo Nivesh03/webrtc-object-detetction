@@ -126,13 +126,10 @@ class ObjectDetectionService {
   private useCocoSsd = true // Use the more reliable COCO-SSD package
   private mode: DetectionMode = 'wasm'
   private serverConfig: ServerDetectionConfig = {
-    serverUrl: 'http://localhost:8080',
-    websocketUrl: 'ws://localhost:8080/ws',
-    webrtcUrl: 'http://localhost:8080/offer'
+    serverUrl: 'http://localhost:8081',
+    websocketUrl: 'ws://localhost:8081/ws',
+    webrtcUrl: 'http://localhost:8081/offer'
   }
-  private websocket: WebSocket | null = null
-  private peerConnection: RTCPeerConnection | null = null
-  private detectionCallbacks: Map<string, (result: DetectionResult) => void> = new Map()
   private frameCounter = 0
 
   async initialize(mode: DetectionMode = 'wasm', serverConfig?: Partial<ServerDetectionConfig>): Promise<void> {
@@ -213,49 +210,11 @@ class ObjectDetectionService {
       console.error('Server not available:', error)
       throw new Error('Detection server is not available. Please start the server first.')
     }
-
-    // Initialize WebSocket connection for receiving detection results
-    await this.initializeWebSocket()
     
     console.log('Server-based object detection initialized')
   }
 
-  private async initializeWebSocket(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.websocket = new WebSocket(this.serverConfig.websocketUrl)
-      
-      this.websocket.onopen = () => {
-        console.log('WebSocket connected to detection server')
-        resolve()
-      }
-      
-      this.websocket.onmessage = (event) => {
-        try {
-          const result: DetectionResult = JSON.parse(event.data)
-          console.log('Received detection result:', result)
-          
-          // Call the callback for this frame
-          const callback = this.detectionCallbacks.get(result.frame_id.toString())
-          if (callback) {
-            callback(result)
-            this.detectionCallbacks.delete(result.frame_id.toString())
-          }
-        } catch (error) {
-          console.error('Failed to parse detection result:', error)
-        }
-      }
-      
-      this.websocket.onerror = (error) => {
-        console.error('WebSocket error:', error)
-        reject(error)
-      }
-      
-      this.websocket.onclose = () => {
-        console.log('WebSocket disconnected')
-        this.websocket = null
-      }
-    })
-  }
+
 
   async detect(
     imageElement: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement,
@@ -278,28 +237,74 @@ class ObjectDetectionService {
     frameId: string | number,
     captureTs: number,
   ): Promise<DetectionResult> {
-    // For server mode, we need to send the frame via WebRTC
-    // This is a simplified implementation - in practice, you'd set up WebRTC data channels
-    // For now, we'll return a promise that resolves when the server sends back results
-    
-    return new Promise((resolve) => {
-      // Store the callback for this frame
-      this.detectionCallbacks.set(frameId.toString(), resolve)
+    // For server mode, we'll use a much more efficient approach
+    // Instead of sending full images, we'll send smaller, compressed data
+    try {
+      console.log(`Processing frame ${frameId} with server mode (optimized)`)
       
-      // Set a timeout in case the server doesn't respond
-      setTimeout(() => {
-        if (this.detectionCallbacks.has(frameId.toString())) {
-          this.detectionCallbacks.delete(frameId.toString())
-          resolve({
-            frame_id: frameId,
-            capture_ts: captureTs,
-            recv_ts: Date.now(),
-            inference_ts: Date.now(),
-            detections: []
-          })
-        }
-      }, 5000) // 5 second timeout
-    })
+      // Convert image to canvas and get image data
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d')!
+      
+      // Use much smaller resolution for server processing to reduce latency
+      canvas.width = 320
+      canvas.height = 240
+      
+      // Draw image to canvas
+      ctx.drawImage(imageElement, 0, 0, canvas.width, canvas.height)
+      
+      // Convert to blob with higher compression
+      const blob = await new Promise<Blob>((resolve) => {
+        canvas.toBlob((blob) => resolve(blob!), 'image/jpeg', 0.5) // Lower quality for speed
+      })
+      
+      // Send to server via HTTP POST
+      const formData = new FormData()
+      formData.append('image', blob, 'frame.jpg')
+      formData.append('frame_id', frameId.toString())
+      formData.append('capture_ts', captureTs.toString())
+      
+      const startTime = Date.now()
+      const response = await fetch(`${this.serverConfig.serverUrl}/detect`, {
+        method: 'POST',
+        body: formData
+      })
+      
+      if (!response.ok) {
+        throw new Error(`Server responded with ${response.status}`)
+      }
+      
+      const result: DetectionResult = await response.json()
+      const endTime = Date.now()
+      
+      console.log(`Frame ${frameId} processed by FastAPI server in ${endTime - startTime}ms, found ${result.detections.length} detections`)
+      
+      // FastAPI returns Pydantic models, ensure compatibility
+      return {
+        frame_id: result.frame_id,
+        capture_ts: result.capture_ts,
+        recv_ts: result.recv_ts,
+        inference_ts: result.inference_ts,
+        detections: result.detections.map(det => ({
+          label: det.label,
+          score: det.score,
+          xmin: det.xmin,
+          ymin: det.ymin,
+          xmax: det.xmax,
+          ymax: det.ymax
+        }))
+      }
+      
+    } catch (error) {
+      console.error('Server detection failed:', error)
+      return {
+        frame_id: frameId,
+        capture_ts: captureTs,
+        recv_ts: Date.now(),
+        inference_ts: Date.now(),
+        detections: []
+      }
+    }
   }
 
   private async detectWasm(
@@ -540,60 +545,7 @@ class ObjectDetectionService {
     }
   }
 
-  async setupWebRTCForServer(videoElement: HTMLVideoElement): Promise<void> {
-    if (this.mode !== 'server') {
-      throw new Error('WebRTC setup only available in server mode')
-    }
 
-    try {
-      // Create peer connection
-      this.peerConnection = new RTCPeerConnection({
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' }
-        ]
-      })
-
-      // Get video stream from video element
-      const stream = (videoElement as any).captureStream ? 
-        (videoElement as any).captureStream() : 
-        (videoElement as any).mozCaptureStream()
-
-      if (!stream) {
-        throw new Error('Cannot capture stream from video element')
-      }
-
-      // Add video track to peer connection
-      stream.getTracks().forEach((track: MediaStreamTrack) => {
-        this.peerConnection!.addTrack(track, stream)
-      })
-
-      // Create offer
-      const offer = await this.peerConnection.createOffer()
-      await this.peerConnection.setLocalDescription(offer)
-
-      // Send offer to server
-      const response = await fetch(this.serverConfig.webrtcUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          sdp: offer.sdp,
-          type: offer.type
-        })
-      })
-
-      const answer = await response.json()
-      
-      // Set remote description
-      await this.peerConnection.setRemoteDescription(new RTCSessionDescription(answer))
-
-      console.log('WebRTC connection established with server')
-    } catch (error) {
-      console.error('Failed to setup WebRTC:', error)
-      throw error
-    }
-  }
 
   getMode(): DetectionMode {
     return this.mode
@@ -601,28 +553,13 @@ class ObjectDetectionService {
 
   isReady(): boolean {
     if (this.mode === 'server') {
-      return this.isInitialized && this.websocket !== null
+      return this.isInitialized
     } else {
       return this.isInitialized && this.model !== null
     }
   }
 
   dispose(): void {
-    // Close WebSocket
-    if (this.websocket) {
-      this.websocket.close()
-      this.websocket = null
-    }
-
-    // Close WebRTC connection
-    if (this.peerConnection) {
-      this.peerConnection.close()
-      this.peerConnection = null
-    }
-
-    // Clear callbacks
-    this.detectionCallbacks.clear()
-
     // Dispose WASM model
     if (this.model) {
       this.model.dispose()

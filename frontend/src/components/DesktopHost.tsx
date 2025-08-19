@@ -2,7 +2,6 @@ import { useState, useEffect, useRef } from 'react'
 import ReconnectingWebSocket from 'reconnecting-websocket'
 import * as QRCode from 'qrcode'
 import {
-  objectDetectionService,
   PerformanceTracker,
   type DetectionMode,
 } from '../utils/objectDetection'
@@ -93,9 +92,9 @@ export default function DesktopHost() {
         mode,
         autoFallback: true,
         serverConfig: {
-          serverUrl: 'http://localhost:8080',
-          websocketUrl: 'ws://localhost:8080/ws',
-          webrtcUrl: 'http://localhost:8080/offer',
+          serverUrl: 'http://localhost:8081',
+          websocketUrl: 'ws://localhost:8081/ws',
+          webrtcUrl: 'http://localhost:8081/offer',
         },
       })
       setModelState((prev) => ({
@@ -391,7 +390,8 @@ export default function DesktopHost() {
 
   const startObjectDetection = () => {
     let lastProcessTime = 0
-    const targetFPS = 15
+    // Use lower FPS for server mode to reduce latency
+    const targetFPS = modelState.mode === 'server' ? 8 : 15
     const frameInterval = 1000 / targetFPS
     const drawFrame = async () => {
       const video = videoRef.current
@@ -436,6 +436,9 @@ export default function DesktopHost() {
               }
             },
           )
+        } else if (modelState.mode === 'server' && isProcessing) {
+          // Skip this frame for server mode to avoid queue buildup
+          console.log(`Skipping frame ${frameIdCounter.current} - server busy`)
         }
       }
       animationFrameRef.current = requestAnimationFrame(drawFrame)

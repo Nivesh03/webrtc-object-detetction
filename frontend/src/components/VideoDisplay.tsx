@@ -1,8 +1,8 @@
 import React from 'react';
 
 interface VideoDisplayProps {
-  videoRef: React.RefObject<HTMLVideoElement>;
-  canvasRef: React.RefObject<HTMLCanvasElement>;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  canvasRef: React.RefObject<HTMLCanvasElement | null>;
   remoteStream: MediaStream | null;
   modelState: any;
   currentMetrics: any;

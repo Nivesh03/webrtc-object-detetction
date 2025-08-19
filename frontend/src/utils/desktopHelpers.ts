@@ -32,11 +32,12 @@ export function getStatusText(status: string) {
 }
 
 export function drawDetections(ctx: CanvasRenderingContext2D, detections: any[], canvasWidth: number, canvasHeight: number) {
-  detections.forEach((detection) => {
+  detections.forEach((detection, index) => {
     const x = detection.xmin * canvasWidth;
     const y = detection.ymin * canvasHeight;
     const width = (detection.xmax - detection.xmin) * canvasWidth;
     const height = (detection.ymax - detection.ymin) * canvasHeight;
+    
     ctx.strokeStyle = '#00ff00';
     ctx.lineWidth = 2;
     ctx.strokeRect(x, y, width, height);
