@@ -1,6 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState, useEffect, useRef } from 'react'
 import * as QRCode from 'qrcode'
+// @ts-ignore
+import ReconnectingWebSocket from 'reconnecting-websocket'
 
 // Helper to generate a short random ID
 function generateShortId(length = 8) {
@@ -54,7 +56,39 @@ function DesktopHost() {
   useEffect(() => {
     // Update video element when remote stream changes
     if (videoRef.current && remoteStream) {
-      videoRef.current.srcObject = remoteStream
+      console.log('Setting video srcObject to remoteStream:', remoteStream)
+      console.log('Stream active:', remoteStream.active)
+      console.log(
+        'Video tracks active:',
+        remoteStream.getVideoTracks().map((t) => ({
+          id: t.id,
+          enabled: t.enabled,
+          muted: t.muted,
+          readyState: t.readyState,
+        })),
+      )
+
+      const video = videoRef.current
+      video.srcObject = remoteStream
+
+      // Add more event listeners for debugging
+      video.onloadstart = () => console.log('Video load started')
+      video.onloadeddata = () => console.log('Video data loaded')
+      video.oncanplaythrough = () => console.log('Video can play through')
+      video.onplaying = () => console.log('Video is playing')
+      video.onwaiting = () => console.log('Video is waiting')
+      video.onstalled = () => console.log('Video stalled')
+      video.onemptied = () => console.log('Video emptied')
+
+      // Force video to load and play
+      video.load()
+
+      // Try to play with a small delay
+      setTimeout(() => {
+        video.play().catch((error) => {
+          console.error('Error playing video:', error)
+        })
+      }, 100)
     }
   }, [remoteStream])
 
@@ -64,10 +98,60 @@ function DesktopHost() {
       const peerConnection = new RTCPeerConnection(rtcConfiguration)
       peerConnectionRef.current = peerConnection
 
+      // Generate a short ID for this session/room
+      const offerId = generateShortId(8)
+
+      // Connect to signaling server
+      const ws = new ReconnectingWebSocket('ws://192.168.1.6:3001')
+
+      let joinedCount = 0;
+      let offerSent = false;
+      ws.onopen = () => {
+        console.log('WebSocket open, sending join for room', offerId)
+        ws.send(JSON.stringify({ type: 'join', roomId: offerId }))
+      }
+
+      ws.onmessage = async (event) => {
+        let msgData = event.data;
+        if (msgData instanceof Blob) {
+          msgData = await msgData.text();
+        }
+        console.log('Desktop: Received message from signaling server:', msgData);
+        const data = JSON.parse(msgData);
+        if (data.type === 'joined') {
+          joinedCount++;
+          console.log('Desktop: joinedCount =', joinedCount);
+          // Only send offer after both peers have joined
+          if (joinedCount === 2 && !offerSent) {
+            offerSent = true;
+            // Create offer
+            const offer = await peerConnection.createOffer({
+              offerToReceiveVideo: true,
+              offerToReceiveAudio: true,
+            });
+            await peerConnection.setLocalDescription(offer);
+            console.log('Desktop: Sending offer to signaling server', offer, offerId);
+            ws.send(JSON.stringify({ type: 'offer', offer, roomId: offerId }));
+          }
+        } else if (data.type === 'answer') {
+          console.log('Received answer via signaling server');
+          await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+        } else if (data.type === 'candidate') {
+          console.log('Received ICE candidate via signaling server');
+          try {
+            await peerConnection.addIceCandidate(data.candidate);
+          } catch (e) {
+            console.error('Error adding ICE candidate:', e);
+          }
+        } else {
+          console.log('Desktop: Unhandled signaling message', data);
+        }
+      }
+
       // Handle incoming stream
       peerConnection.ontrack = (event) => {
-        console.log('Received remote stream')
-        setRemoteStream(event.streams[0])
+        const stream = event.streams[0]
+        setRemoteStream(stream)
         setConnectionState((prev) => ({ ...prev, status: 'connected' }))
       }
 
@@ -75,7 +159,6 @@ function DesktopHost() {
       peerConnection.onconnectionstatechange = () => {
         const state = peerConnection.connectionState
         console.log('Connection state:', state)
-
         if (state === 'connected') {
           setConnectionState((prev) => ({ ...prev, status: 'connected' }))
         } else if (state === 'disconnected' || state === 'failed') {
@@ -86,28 +169,19 @@ function DesktopHost() {
         }
       }
 
-      // Handle ICE candidates
+      // Send ICE candidates to signaling server
       peerConnection.onicecandidate = (event) => {
         if (event.candidate) {
-          console.log('ICE candidate generated')
+          ws.send(JSON.stringify({ type: 'candidate', candidate: event.candidate, roomId: offerId }))
         }
       }
 
-      // Create offer
-      const offer = await peerConnection.createOffer({
-        offerToReceiveVideo: true,
-        offerToReceiveAudio: true,
-      })
+  // (Offer is now sent after both peers have joined)
 
-      await peerConnection.setLocalDescription(offer)
-
-      // Generate a short ID for this offer
-      const offerId = generateShortId(8)
-      // Store offer in localStorage under the ID
-      localStorage.setItem(`webrtc-offer-${offerId}`, JSON.stringify(offer))
-
-      // Create connection URL with only the offerId
-      const baseUrl = window.location.origin
+      // Create connection URL with only the offerId, using local IP for phone access
+      const localIp = '192.168.1.6' // Set your local IP here
+      const port = 3000 // Change if your dev server runs on a different port
+      const baseUrl = `http://${localIp}:${port}`
       const connectionUrl = `${baseUrl}/phone?offerId=${offerId}`
 
       // Generate QR code
@@ -123,32 +197,10 @@ function DesktopHost() {
         qrCodeDataUrl,
       })
 
-      // Listen for answers (in a real app, this would be through a signaling server)
-      // For now, we'll use localStorage as a simple signaling mechanism
-      const checkForAnswer = () => {
-        const answer = localStorage.getItem(`webrtc-answer-${offerId}`)
-        if (answer) {
-          try {
-            const answerData = JSON.parse(answer)
-            peerConnection.setRemoteDescription(
-              new RTCSessionDescription(answerData),
-            )
-            localStorage.removeItem(`webrtc-answer-${offerId}`)
-            console.log('Answer received and set')
-          } catch (error) {
-            console.error('Error processing answer:', error)
-          }
-        }
-      }
-
-      // Poll for answer every second
-      const answerInterval = setInterval(checkForAnswer, 1000)
-
-      // Cleanup interval on component unmount
+      // Cleanup on unmount
       return () => {
-        clearInterval(answerInterval)
-        // Optionally clean up the offer from localStorage
-        localStorage.removeItem(`webrtc-offer-${offerId}`)
+        ws.close()
+        peerConnection.close()
       }
     } catch (error) {
       console.error('Error initializing WebRTC host:', error)
@@ -270,6 +322,43 @@ function DesktopHost() {
           </div>
         )}
 
+        {/* Debug Info */}
+        {remoteStream && (
+          <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 mb-6">
+            <h3 className="text-lg font-semibold mb-2">Debug Info</h3>
+            <div className="text-sm space-y-1">
+              <p>
+                <strong>Stream Active:</strong>{' '}
+                {remoteStream.active ? 'Yes' : 'No'}
+              </p>
+              <p>
+                <strong>Video Tracks:</strong>{' '}
+                {remoteStream.getVideoTracks().length}
+              </p>
+              <p>
+                <strong>Audio Tracks:</strong>{' '}
+                {remoteStream.getAudioTracks().length}
+              </p>
+              {remoteStream.getVideoTracks().map((track, i) => (
+                <div key={i}>
+                  <p>
+                    <strong>Video Track {i}:</strong> {track.label}
+                  </p>
+                  <p>
+                    <strong>Enabled:</strong> {track.enabled ? 'Yes' : 'No'}
+                  </p>
+                  <p>
+                    <strong>Muted:</strong> {track.muted ? 'Yes' : 'No'}
+                  </p>
+                  <p>
+                    <strong>Ready State:</strong> {track.readyState}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Video Display */}
         <div className="bg-white rounded-lg shadow-md p-6">
           <h2 className="text-xl font-semibold mb-4">Incoming Video Stream</h2>
@@ -278,13 +367,52 @@ function DesktopHost() {
             style={{ aspectRatio: '16/9' }}
           >
             {remoteStream ? (
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted={false}
-                className="w-full h-full object-cover"
-              />
+              <>
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted={false}
+                  controls={true}
+                  className="w-full h-full object-cover"
+                  onLoadedMetadata={() => console.log('Video metadata loaded')}
+                  onCanPlay={() => console.log('Video can play')}
+                  onPlay={() => console.log('Video started playing')}
+                  onError={(e) => console.error('Video error:', e)}
+                />
+                <div className="absolute top-2 right-2 space-x-2">
+                  <button
+                    onClick={() => {
+                      if (videoRef.current) {
+                        console.log('Manual play attempt')
+                        videoRef.current
+                          .play()
+                          .catch((e) => console.error('Manual play failed:', e))
+                      }
+                    }}
+                    className="px-2 py-1 bg-blue-500 text-white text-xs rounded"
+                  >
+                    Play
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (videoRef.current && remoteStream) {
+                        console.log('Reassigning stream')
+                        videoRef.current.srcObject = null
+                        setTimeout(() => {
+                          if (videoRef.current) {
+                            videoRef.current.srcObject = remoteStream
+                            videoRef.current.play()
+                          }
+                        }, 100)
+                      }
+                    }}
+                    className="px-2 py-1 bg-green-500 text-white text-xs rounded"
+                  >
+                    Reload
+                  </button>
+                </div>
+              </>
             ) : (
               <div className="absolute inset-0 flex items-center justify-center text-white">
                 <div className="text-center">

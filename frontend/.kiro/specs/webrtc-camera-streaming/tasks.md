@@ -34,6 +34,11 @@
   - _Requirements: 2.1, 2.3, 3.1, 3.2, 3.3_
 
 - [ ] 4. Implement WebRTC connection logic
+
+
+
+
+
   - Add basic WebRTC peer connection setup with STUN servers
   - Handle offer/answer exchange between desktop and phone
   - Stream video from phone camera to desktop display
