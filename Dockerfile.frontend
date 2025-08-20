@@ -1,0 +1,22 @@
+# Frontend Dockerfile
+FROM node:18-alpine
+
+# Install curl for healthchecks
+RUN apk add --no-cache curl
+
+WORKDIR /app
+
+# Copy package files
+COPY frontend/package*.json ./
+
+# Install dependencies
+RUN npm ci --only=production
+
+# Copy source code
+COPY frontend/ ./
+
+# Expose ports
+EXPOSE 3000 3001
+
+# Start both the frontend and signaling server
+CMD ["sh", "-c", "node signaling-server.cjs & npm run dev"]

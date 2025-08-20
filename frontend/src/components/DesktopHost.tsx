@@ -124,11 +124,18 @@ export default function DesktopHost() {
   useEffect(() => {
     initializeModel()
     initializeWebRTCHost()
+    
+    // Expose performance tracker globally for benchmarking
+    ;(window as any).performanceTracker = performanceTracker.current
+    
     return () => {
       if (peerConnectionRef.current) peerConnectionRef.current.close()
       if (animationFrameRef.current)
         cancelAnimationFrame(animationFrameRef.current)
       detectionModeManager.dispose()
+      
+      // Clean up global reference
+      delete (window as any).performanceTracker
     }
     // eslint-disable-next-line
   }, [])
@@ -511,6 +518,20 @@ export default function DesktopHost() {
               setDetailedMetrics(null)
             }}
           />
+        )}
+
+        {/* Hidden metrics for benchmarking */}
+        {currentMetrics && (
+          <div
+            data-testid="performance-metrics"
+            style={{ display: 'none' }}
+          >
+            {JSON.stringify({
+              ...currentMetrics,
+              mode: modelState.mode,
+              timestamp: Date.now()
+            })}
+          </div>
         )}
         {/* Benchmark Results */}
         {benchmarkResults && (

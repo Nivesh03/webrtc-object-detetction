@@ -32,7 +32,7 @@ export function getStatusText(status: string) {
 }
 
 export function drawDetections(ctx: CanvasRenderingContext2D, detections: any[], canvasWidth: number, canvasHeight: number) {
-  detections.forEach((detection, index) => {
+  detections.forEach((detection) => {
     const x = detection.xmin * canvasWidth;
     const y = detection.ymin * canvasHeight;
     const width = (detection.xmax - detection.xmin) * canvasWidth;

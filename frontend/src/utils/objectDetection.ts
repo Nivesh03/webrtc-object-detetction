@@ -128,11 +128,13 @@ class ObjectDetectionService {
   private serverConfig: ServerDetectionConfig = {
     serverUrl: 'http://localhost:8081',
     websocketUrl: 'ws://localhost:8081/ws',
-    webrtcUrl: 'http://localhost:8081/offer'
+    webrtcUrl: 'http://localhost:8081/offer',
   }
-  private frameCounter = 0
 
-  async initialize(mode: DetectionMode = 'wasm', serverConfig?: Partial<ServerDetectionConfig>): Promise<void> {
+  async initialize(
+    mode: DetectionMode = 'wasm',
+    serverConfig?: Partial<ServerDetectionConfig>,
+  ): Promise<void> {
     if (this.isInitialized || this.isInitializing) {
       return
     }
@@ -176,7 +178,7 @@ class ObjectDetectionService {
 
       // Load the COCO-SSD model (more reliable for web)
       this.model = await cocoSsd.load({
-        base: 'mobilenet_v2', // Use MobileNet v2 for better performance
+        base: 'lite_mobilenet_v2', // Use MobileNet v2 for better performance
         modelUrl: undefined, // Use default model
       })
 
@@ -202,19 +204,19 @@ class ObjectDetectionService {
       const response = await fetch(`${this.serverConfig.serverUrl}/health`)
       const health = await response.json()
       console.log('Server health:', health)
-      
+
       if (!health.detector_ready) {
         console.warn('Server detector not ready, but continuing...')
       }
     } catch (error) {
       console.error('Server not available:', error)
-      throw new Error('Detection server is not available. Please start the server first.')
+      throw new Error(
+        'Detection server is not available. Please start the server first.',
+      )
     }
-    
+
     console.log('Server-based object detection initialized')
   }
-
-
 
   async detect(
     imageElement: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement,
@@ -241,60 +243,64 @@ class ObjectDetectionService {
     // Instead of sending full images, we'll send smaller, compressed data
     try {
       console.log(`Processing frame ${frameId} with server mode (optimized)`)
-      
+
       // Convert image to canvas and get image data
       const canvas = document.createElement('canvas')
       const ctx = canvas.getContext('2d')!
-      
+
       // Use much smaller resolution for server processing to reduce latency
       canvas.width = 320
       canvas.height = 240
-      
+
       // Draw image to canvas
       ctx.drawImage(imageElement, 0, 0, canvas.width, canvas.height)
-      
+
       // Convert to blob with higher compression
       const blob = await new Promise<Blob>((resolve) => {
         canvas.toBlob((blob) => resolve(blob!), 'image/jpeg', 0.5) // Lower quality for speed
       })
-      
+
       // Send to server via HTTP POST
       const formData = new FormData()
       formData.append('image', blob, 'frame.jpg')
       formData.append('frame_id', frameId.toString())
       formData.append('capture_ts', captureTs.toString())
-      
+
       const startTime = Date.now()
       const response = await fetch(`${this.serverConfig.serverUrl}/detect`, {
         method: 'POST',
-        body: formData
+        body: formData,
       })
-      
+
       if (!response.ok) {
         throw new Error(`Server responded with ${response.status}`)
       }
-      
+
       const result: DetectionResult = await response.json()
       const endTime = Date.now()
-      
-      console.log(`Frame ${frameId} processed by FastAPI server in ${endTime - startTime}ms, found ${result.detections.length} detections`)
-      
+      console.log('Raw detection result from server:', result)
+      if (result.detections && result.detections.length > 0) {
+        console.log('First detection:', result.detections[0])
+      }
+      console.log(
+        `Frame ${frameId} processed by FastAPI server in ${endTime - startTime}ms, found ${result.detections.length} detections`,
+      )
+
       // FastAPI returns Pydantic models, ensure compatibility
       return {
         frame_id: result.frame_id,
         capture_ts: result.capture_ts,
         recv_ts: result.recv_ts,
         inference_ts: result.inference_ts,
-        detections: result.detections.map(det => ({
+        detections: result.detections.map((det) => ({
           label: det.label,
           score: det.score,
           xmin: det.xmin,
           ymin: det.ymin,
           xmax: det.xmax,
-          ymax: det.ymax
-        }))
+          ymax: det.ymax,
+        })),
       }
-      
     } catch (error) {
       console.error('Server detection failed:', error)
       return {
@@ -302,7 +308,7 @@ class ObjectDetectionService {
         capture_ts: captureTs,
         recv_ts: Date.now(),
         inference_ts: Date.now(),
-        detections: []
+        detections: [],
       }
     }
   }
@@ -335,8 +341,6 @@ class ObjectDetectionService {
 
         // Draw and resize the image
         ctx.drawImage(imageElement, 0, 0, 320, 240)
-
-        const inferenceStartTs = Date.now()
         const predictions = await cocoModel.detect(canvas)
         const inferenceTs = Date.now()
 
@@ -359,7 +363,6 @@ class ObjectDetectionService {
         }
       } else {
         // Fallback to direct TensorFlow model
-        const inferenceStartTs = Date.now()
 
         // Preprocess image - resize to 320x240 for performance
         const tensor = tf.tidy(() => {
@@ -545,8 +548,6 @@ class ObjectDetectionService {
     }
   }
 
-
-
   getMode(): DetectionMode {
     return this.mode
   }
@@ -565,7 +566,7 @@ class ObjectDetectionService {
       this.model.dispose()
       this.model = null
     }
-    
+
     this.isInitialized = false
   }
 }
@@ -577,7 +578,9 @@ export const objectDetectionService = new ObjectDetectionService()
 export class ServerModeDetectionService {
   private static instance: ObjectDetectionService | null = null
 
-  static async create(serverConfig?: Partial<ServerDetectionConfig>): Promise<ObjectDetectionService> {
+  static async create(
+    serverConfig?: Partial<ServerDetectionConfig>,
+  ): Promise<ObjectDetectionService> {
     if (!this.instance) {
       this.instance = new ObjectDetectionService()
       await this.instance.initialize('server', serverConfig)
@@ -600,7 +603,7 @@ export class ServerModeDetectionService {
 // Utility function to create detection service based on mode
 export async function createDetectionService(
   mode: DetectionMode = 'wasm',
-  serverConfig?: Partial<ServerDetectionConfig>
+  serverConfig?: Partial<ServerDetectionConfig>,
 ): Promise<ObjectDetectionService> {
   const service = new ObjectDetectionService()
   await service.initialize(mode, serverConfig)
@@ -620,37 +623,41 @@ export class PerformanceTracker {
   private bandwidthHistory: number[] = []
   private frameDataSizes: number[] = []
 
-  recordFrame(result: DetectionResult, overlayDisplayTs: number, frameDataSize?: number): void {
+  recordFrame(
+    result: DetectionResult,
+    overlayDisplayTs: number,
+    frameDataSize?: number,
+  ): void {
     this.frameCount++
     if (result.detections.length > 0) {
       this.detectionCount++
     }
-    
+
     const currentTime = Date.now()
-    
+
     // Calculate latencies
     const e2eLatency = overlayDisplayTs - result.capture_ts
     const serverLatency = result.inference_ts - result.recv_ts
     const networkLatency = result.recv_ts - result.capture_ts
-    
+
     // Calculate instantaneous FPS
     const timeSinceLastFrame = currentTime - this.lastFrameTime
     const instantFps = timeSinceLastFrame > 0 ? 1000 / timeSinceLastFrame : 0
     this.lastFrameTime = currentTime
-    
+
     // Store in history (keep last 100 frames)
     this.latencyHistory.push(e2eLatency)
     this.serverLatencyHistory.push(serverLatency)
     this.networkLatencyHistory.push(networkLatency)
     this.fpsHistory.push(instantFps)
-    
+
     if (frameDataSize) {
       this.frameDataSizes.push(frameDataSize)
       // Estimate bandwidth (bytes per second)
       const bandwidth = frameDataSize * instantFps
       this.bandwidthHistory.push(bandwidth)
     }
-    
+
     // Keep history manageable
     const maxHistory = 100
     if (this.latencyHistory.length > maxHistory) {
@@ -675,22 +682,33 @@ export class PerformanceTracker {
     const currentTime = Date.now()
     const elapsedSeconds = (currentTime - this.startTime) / 1000
     const processedFps = this.frameCount / elapsedSeconds
-    const detectionRate = this.frameCount > 0 ? this.detectionCount / this.frameCount : 0
-    
-    const avgBandwidth = this.bandwidthHistory.length > 0 
-      ? this.bandwidthHistory.reduce((a, b) => a + b, 0) / this.bandwidthHistory.length 
-      : 0
-    
-    const avgFrameSize = this.frameDataSizes.length > 0
-      ? this.frameDataSizes.reduce((a, b) => a + b, 0) / this.frameDataSizes.length
-      : 0
-    
+    const detectionRate =
+      this.frameCount > 0 ? this.detectionCount / this.frameCount : 0
+
+    const avgBandwidth =
+      this.bandwidthHistory.length > 0
+        ? this.bandwidthHistory.reduce((a, b) => a + b, 0) /
+          this.bandwidthHistory.length
+        : 0
+
+    const avgFrameSize =
+      this.frameDataSizes.length > 0
+        ? this.frameDataSizes.reduce((a, b) => a + b, 0) /
+          this.frameDataSizes.length
+        : 0
+
     // Calculate jitter (variance in latency)
     const avgLatency = this.getPercentile(this.latencyHistory, 50)
-    const jitter = this.latencyHistory.length > 1
-      ? Math.sqrt(this.latencyHistory.reduce((sum, lat) => sum + Math.pow(lat - avgLatency, 2), 0) / this.latencyHistory.length)
-      : 0
-    
+    const jitter =
+      this.latencyHistory.length > 1
+        ? Math.sqrt(
+            this.latencyHistory.reduce(
+              (sum, lat) => sum + Math.pow(lat - avgLatency, 2),
+              0,
+            ) / this.latencyHistory.length,
+          )
+        : 0
+
     return {
       e2eLatency: this.getPercentile(this.latencyHistory, 50), // Median
       serverLatency: this.getPercentile(this.serverLatencyHistory, 50),
@@ -700,8 +718,11 @@ export class PerformanceTracker {
       detectionRate,
       avgFrameSize,
       maxLatency: Math.max(...this.latencyHistory, 0),
-      minLatency: Math.min(...this.latencyHistory, Infinity) === Infinity ? 0 : Math.min(...this.latencyHistory),
-      jitter
+      minLatency:
+        Math.min(...this.latencyHistory, Infinity) === Infinity
+          ? 0
+          : Math.min(...this.latencyHistory),
+      jitter,
     }
   }
 
@@ -715,40 +736,44 @@ export class PerformanceTracker {
   } {
     const currentTime = Date.now()
     const uptimeSeconds = (currentTime - this.startTime) / 1000
-    
-    const currentFps = this.fpsHistory.length > 0 ? this.fpsHistory[this.fpsHistory.length - 1] : 0
+
+    const currentFps =
+      this.fpsHistory.length > 0
+        ? this.fpsHistory[this.fpsHistory.length - 1]
+        : 0
     const avgFps = this.frameCount / uptimeSeconds
     const minFps = this.fpsHistory.length > 0 ? Math.min(...this.fpsHistory) : 0
     const maxFps = this.fpsHistory.length > 0 ? Math.max(...this.fpsHistory) : 0
-    
+
     return {
       p50: {
         e2e: this.getPercentile(this.latencyHistory, 50),
         server: this.getPercentile(this.serverLatencyHistory, 50),
-        network: this.getPercentile(this.networkLatencyHistory, 50)
+        network: this.getPercentile(this.networkLatencyHistory, 50),
       },
       p95: {
         e2e: this.getPercentile(this.latencyHistory, 95),
         server: this.getPercentile(this.serverLatencyHistory, 95),
-        network: this.getPercentile(this.networkLatencyHistory, 95)
+        network: this.getPercentile(this.networkLatencyHistory, 95),
       },
       p99: {
         e2e: this.getPercentile(this.latencyHistory, 99),
         server: this.getPercentile(this.serverLatencyHistory, 99),
-        network: this.getPercentile(this.networkLatencyHistory, 99)
+        network: this.getPercentile(this.networkLatencyHistory, 99),
       },
       fps: {
         current: currentFps,
         avg: avgFps,
         min: minFps,
-        max: maxFps
+        max: maxFps,
       },
       frames: {
         total: this.frameCount,
         withDetections: this.detectionCount,
-        detectionRate: this.frameCount > 0 ? this.detectionCount / this.frameCount : 0
+        detectionRate:
+          this.frameCount > 0 ? this.detectionCount / this.frameCount : 0,
       },
-      uptime: uptimeSeconds
+      uptime: uptimeSeconds,
     }
   }
 
@@ -797,22 +822,22 @@ export class PerformanceTracker {
         e2e: {
           median: metrics.p50.e2e,
           p95: metrics.p95.e2e,
-          p99: metrics.p99.e2e
+          p99: metrics.p99.e2e,
         },
         inference: {
           median: metrics.p50.server,
           p95: metrics.p95.server,
-          p99: metrics.p99.server
+          p99: metrics.p99.server,
         },
         network: {
           median: metrics.p50.network,
           p95: metrics.p95.network,
-          p99: metrics.p99.network
-        }
+          p99: metrics.p99.network,
+        },
       },
-      bandwidth_estimate_bps: this.getMetrics().bandwidth
+      bandwidth_estimate_bps: this.getMetrics().bandwidth,
     }
-    
+
     return JSON.stringify(report, null, 2)
   }
 }

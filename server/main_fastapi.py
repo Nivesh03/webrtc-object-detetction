@@ -119,8 +119,8 @@ class ObjectDetector:
         # Convert BGR to RGB and normalize in one step
         rgb_normalized = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
         
-        # Transpose and use pre-allocated tensor
-        np.transpose(rgb_normalized, (2, 0, 1), out=self._input_tensor[0])
+        # Transpose and assign to pre-allocated tensor
+        self._input_tensor[0] = np.transpose(rgb_normalized, (2, 0, 1))
         
         return self._input_tensor
     
@@ -367,7 +367,7 @@ if __name__ == "__main__":
     
     parser = argparse.ArgumentParser(description="FastAPI Object Detection Server")
     parser.add_argument("--host", default="0.0.0.0", help="Host to bind to")
-    parser.add_argument("--port", type=int, default=8080, help="Port to bind to")
+    parser.add_argument("--port", type=int, default=8081, help="Port to bind to")
     parser.add_argument("--model", default="models/yolov8n.onnx", help="Path to ONNX model")
     parser.add_argument("--workers", type=int, default=1, help="Number of worker processes")
     

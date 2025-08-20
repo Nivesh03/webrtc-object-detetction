@@ -10,7 +10,7 @@ interface VideoDisplayProps {
   onReload: () => void;
 }
 
-const VideoDisplay: React.FC<VideoDisplayProps> = ({ videoRef, canvasRef, remoteStream, modelState, currentMetrics, onManualPlay, onReload }) => (
+const VideoDisplay: React.FC<VideoDisplayProps> = ({ videoRef, canvasRef, remoteStream, onManualPlay, onReload }) => (
   <div className="relative bg-black rounded-lg overflow-hidden" style={{ aspectRatio: '16/9' }}>
     {remoteStream ? (
       <>

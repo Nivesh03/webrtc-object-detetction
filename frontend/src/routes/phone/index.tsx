@@ -216,138 +216,138 @@ function PhoneClient() {
     }
   }
 
-  const createWebRTCConnection = async (offerData: RTCSessionDescriptionInit, offerId?: string, stream?: MediaStream) => {
-    try {
-      setState(prev => ({ ...prev, connectionStatus: 'connecting' }))
+  // const createWebRTCConnection = async (offerData: RTCSessionDescriptionInit, offerId?: string, stream?: MediaStream) => {
+  //   try {
+  //     setState(prev => ({ ...prev, connectionStatus: 'connecting' }))
 
-      // Create peer connection
-      const peerConnection = new RTCPeerConnection(rtcConfiguration)
-      peerConnectionRef.current = peerConnection
+  //     // Create peer connection
+  //     const peerConnection = new RTCPeerConnection(rtcConfiguration)
+  //     peerConnectionRef.current = peerConnection
 
-      // Add local stream to peer connection
-      const localStream = stream || state.localStream
-      if (localStream) {
-        console.log('Adding tracks to peer connection:', localStream.getTracks())
-        console.log('Stream active:', localStream.active)
+  //     // Add local stream to peer connection
+  //     const localStream = stream || state.localStream
+  //     if (localStream) {
+  //       console.log('Adding tracks to peer connection:', localStream.getTracks())
+  //       console.log('Stream active:', localStream.active)
         
-        localStream.getTracks().forEach(track => {
-          console.log('Adding track:', {
-            kind: track.kind,
-            label: track.label,
-            enabled: track.enabled,
-            muted: track.muted,
-            readyState: track.readyState
-          })
+  //       localStream.getTracks().forEach(track => {
+  //         console.log('Adding track:', {
+  //           kind: track.kind,
+  //           label: track.label,
+  //           enabled: track.enabled,
+  //           muted: track.muted,
+  //           readyState: track.readyState
+  //         })
           
-          // Ensure track is enabled before adding
-          track.enabled = true
+  //         // Ensure track is enabled before adding
+  //         track.enabled = true
           
-          const sender = peerConnection.addTrack(track, localStream)
-          console.log('Track added, sender:', sender)
-        })
-        console.log('All tracks added to peer connection')
+  //         const sender = peerConnection.addTrack(track, localStream)
+  //         console.log('Track added, sender:', sender)
+  //       })
+  //       console.log('All tracks added to peer connection')
         
-        // Verify senders
-        const senders = peerConnection.getSenders()
-        console.log('Peer connection senders:', senders.map(s => ({
-          track: s.track ? {
-            kind: s.track.kind,
-            enabled: s.track.enabled,
-            readyState: s.track.readyState
-          } : null
-        })))
-      } else {
-        console.error('No local stream available to add to peer connection!')
-      }
+  //       // Verify senders
+  //       const senders = peerConnection.getSenders()
+  //       console.log('Peer connection senders:', senders.map(s => ({
+  //         track: s.track ? {
+  //           kind: s.track.kind,
+  //           enabled: s.track.enabled,
+  //           readyState: s.track.readyState
+  //         } : null
+  //       })))
+  //     } else {
+  //       console.error('No local stream available to add to peer connection!')
+  //     }
 
-      // Handle connection state changes
-      peerConnection.onconnectionstatechange = () => {
-        const connectionState = peerConnection.connectionState
-        console.log('Phone connection state:', connectionState)
+  //     // Handle connection state changes
+  //     peerConnection.onconnectionstatechange = () => {
+  //       const connectionState = peerConnection.connectionState
+  //       console.log('Phone connection state:', connectionState)
         
-        if (connectionState === 'connected') {
-          setState(prev => ({ ...prev, connectionStatus: 'connected' }))
-        } else if (connectionState === 'disconnected' || connectionState === 'failed') {
-          setState(prev => ({ 
-            ...prev, 
-            connectionStatus: 'error',
-            errorMessage: 'Connection lost. Please try reconnecting.' 
-          }))
-        }
-      }
+  //       if (connectionState === 'connected') {
+  //         setState(prev => ({ ...prev, connectionStatus: 'connected' }))
+  //       } else if (connectionState === 'disconnected' || connectionState === 'failed') {
+  //         setState(prev => ({ 
+  //           ...prev, 
+  //           connectionStatus: 'error',
+  //           errorMessage: 'Connection lost. Please try reconnecting.' 
+  //         }))
+  //       }
+  //     }
 
-      // Handle ICE connection state changes for additional debugging
-      peerConnection.oniceconnectionstatechange = () => {
-        const iceState = peerConnection.iceConnectionState
-        console.log('Phone ICE connection state:', iceState)
+  //     // Handle ICE connection state changes for additional debugging
+  //     peerConnection.oniceconnectionstatechange = () => {
+  //       const iceState = peerConnection.iceConnectionState
+  //       console.log('Phone ICE connection state:', iceState)
         
-        // Update connection status based on ICE state as well
-        if (iceState === 'connected' || iceState === 'completed') {
-          setState(prev => ({ ...prev, connectionStatus: 'connected' }))
-        } else if (iceState === 'failed' || iceState === 'disconnected') {
-          setState(prev => ({ 
-            ...prev, 
-            connectionStatus: 'error',
-            errorMessage: 'Connection lost. Please try reconnecting.' 
-          }))
-        }
-      }
+  //       // Update connection status based on ICE state as well
+  //       if (iceState === 'connected' || iceState === 'completed') {
+  //         setState(prev => ({ ...prev, connectionStatus: 'connected' }))
+  //       } else if (iceState === 'failed' || iceState === 'disconnected') {
+  //         setState(prev => ({ 
+  //           ...prev, 
+  //           connectionStatus: 'error',
+  //           errorMessage: 'Connection lost. Please try reconnecting.' 
+  //         }))
+  //       }
+  //     }
 
-      // Handle ICE candidates
-      peerConnection.onicecandidate = (event) => {
-        if (event.candidate) {
-          console.log('ICE candidate generated:', event.candidate)
-          // In a production app, you would send this candidate to the remote peer
-          // For this demo, we rely on the offer/answer containing ICE candidates
-        }
-      }
+  //     // Handle ICE candidates
+  //     peerConnection.onicecandidate = (event) => {
+  //       if (event.candidate) {
+  //         console.log('ICE candidate generated:', event.candidate)
+  //         // In a production app, you would send this candidate to the remote peer
+  //         // For this demo, we rely on the offer/answer containing ICE candidates
+  //       }
+  //     }
 
-      // Set remote description (offer from desktop)
-      await peerConnection.setRemoteDescription(new RTCSessionDescription(offerData))
+  //     // Set remote description (offer from desktop)
+  //     await peerConnection.setRemoteDescription(new RTCSessionDescription(offerData))
 
-      // Create answer
-      const answer = await peerConnection.createAnswer()
-      await peerConnection.setLocalDescription(answer)
+  //     // Create answer
+  //     const answer = await peerConnection.createAnswer()
+  //     await peerConnection.setLocalDescription(answer)
 
-      // Wait for ICE gathering to complete for better connectivity
-      await new Promise<void>((resolve) => {
-        if (peerConnection.iceGatheringState === 'complete') {
-          resolve()
-        } else {
-          const checkState = () => {
-            if (peerConnection.iceGatheringState === 'complete') {
-              peerConnection.removeEventListener('icegatheringstatechange', checkState)
-              resolve()
-            }
-          }
-          peerConnection.addEventListener('icegatheringstatechange', checkState)
+  //     // Wait for ICE gathering to complete for better connectivity
+  //     await new Promise<void>((resolve) => {
+  //       if (peerConnection.iceGatheringState === 'complete') {
+  //         resolve()
+  //       } else {
+  //         const checkState = () => {
+  //           if (peerConnection.iceGatheringState === 'complete') {
+  //             peerConnection.removeEventListener('icegatheringstatechange', checkState)
+  //             resolve()
+  //           }
+  //         }
+  //         peerConnection.addEventListener('icegatheringstatechange', checkState)
           
-          // Timeout after 5 seconds to avoid hanging
-          setTimeout(() => {
-            peerConnection.removeEventListener('icegatheringstatechange', checkState)
-            resolve()
-          }, 5000)
-        }
-      })
+  //         // Timeout after 5 seconds to avoid hanging
+  //         setTimeout(() => {
+  //           peerConnection.removeEventListener('icegatheringstatechange', checkState)
+  //           resolve()
+  //         }, 5000)
+  //       }
+  //     })
 
-      // Send answer back to desktop (using localStorage as simple signaling)
-      if (offerId) {
-        localStorage.setItem(`webrtc-answer-${offerId}`, JSON.stringify(answer))
-      } else {
-        localStorage.setItem('webrtc-answer', JSON.stringify(answer))
-      }
+  //     // Send answer back to desktop (using localStorage as simple signaling)
+  //     if (offerId) {
+  //       localStorage.setItem(`webrtc-answer-${offerId}`, JSON.stringify(answer))
+  //     } else {
+  //       localStorage.setItem('webrtc-answer', JSON.stringify(answer))
+  //     }
 
-      console.log('WebRTC answer created and sent')
+  //     console.log('WebRTC answer created and sent')
 
-    } catch (error) {
-      console.error('Error creating WebRTC connection:', error)
-      setState(prev => ({ 
-        ...prev, 
-        connectionStatus: 'error',
-        errorMessage: 'Failed to establish connection. Please try again.' 
-      }))
-    }
-  }
+  //   } catch (error) {
+  //     console.error('Error creating WebRTC connection:', error)
+  //     setState(prev => ({ 
+  //       ...prev, 
+  //       connectionStatus: 'error',
+  //       errorMessage: 'Failed to establish connection. Please try again.' 
+  //     }))
+  //   }
+  // }
 
   const retryConnection = () => {
     // Reset state and try again

@@ -1,0 +1,13 @@
+{
+  "name": "webrtc-benchmark",
+  "version": "1.0.0",
+  "description": "Benchmark tools for WebRTC object detection demo",
+  "main": "run_bench.sh",
+  "scripts": {
+    "install-deps": "npm install puppeteer",
+    "bench": "./run_bench.sh"
+  },
+  "dependencies": {
+    "puppeteer": "^21.0.0"
+  }
+}
