@@ -69,6 +69,7 @@ export default function DesktopHost() {
   const frameIdCounter = useRef(0)
   const processingQueue = useRef<{ frameId: number; captureTs: number }[]>([])
   const maxQueueSize = 3
+  const latestDetectionsRef = useRef<any[]>([])
 
   const rtcConfiguration: RTCConfiguration = {
     iceServers: [
@@ -302,6 +303,7 @@ export default function DesktopHost() {
       setIsBenchmarking(false)
       console.log('30-Second Benchmark Results:')
       console.log(results)
+      downloadBenchmarkJSON(results)
     }, 30000)
   }
 
@@ -313,6 +315,22 @@ export default function DesktopHost() {
     } catch (error) {
       console.error('Failed to copy benchmark results:', error)
     }
+  }
+
+  const downloadBenchmarkJSON = (results: string) => {
+    if (!results) return
+    const blob = new Blob([results], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `metrics-${new Date()
+      .toISOString()
+      .slice(0, 19)
+      .replace(/:/g, '-')}.json`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
   }
 
   const exportMetricsCSV = () => {
@@ -372,7 +390,6 @@ export default function DesktopHost() {
     if (!video || !canvas || !modelState.isReady || isProcessing) return
     setIsProcessing(true)
     try {
-      // Use the detection service from the mode manager
       const detectionService = detectionModeManager.getService()
       const result = await detectionService.detect(video, frameId, captureTs)
       const overlayDisplayTs = Date.now()
@@ -382,14 +399,19 @@ export default function DesktopHost() {
         overlayDisplayTs,
         frameDataSize,
       )
+      // Store the latest detections in the ref
+      if (result && result.detections) {
+        latestDetectionsRef.current = result.detections
+      } else {
+        latestDetectionsRef.current = []
+      }
       if (frameId % 15 === 0) {
         setCurrentMetrics(performanceTracker.current.getMetrics())
         setDetailedMetrics(performanceTracker.current.getDetailedMetrics())
       }
-      return result
     } catch (error) {
       console.error('Frame processing failed:', error)
-      return null
+      latestDetectionsRef.current = [] // Clear on error
     } finally {
       setIsProcessing(false)
     }
@@ -397,9 +419,9 @@ export default function DesktopHost() {
 
   const startObjectDetection = () => {
     let lastProcessTime = 0
-    // Use lower FPS for server mode to reduce latency
     const targetFPS = modelState.mode === 'server' ? 8 : 15
     const frameInterval = 1000 / targetFPS
+
     const drawFrame = async () => {
       const video = videoRef.current
       const canvas = canvasRef.current
@@ -412,44 +434,41 @@ export default function DesktopHost() {
         animationFrameRef.current = requestAnimationFrame(drawFrame)
         return
       }
+
       canvas.width = video.videoWidth
       canvas.height = video.videoHeight
+
+      // Draw the video frame first
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+
+      // Then, draw the latest detections on top
+      if (latestDetectionsRef.current.length > 0) {
+        drawDetections(
+          ctx,
+          latestDetectionsRef.current,
+          canvas.width,
+          canvas.height,
+        )
+      }
+
       const currentTime = Date.now()
       if (
         currentTime - lastProcessTime >= frameInterval &&
-        modelState.isReady
+        modelState.isReady &&
+        !isProcessing
       ) {
         lastProcessTime = currentTime
         frameIdCounter.current++
-        processingQueue.current.push({
-          frameId: frameIdCounter.current,
-          captureTs: currentTime,
-        })
-        if (processingQueue.current.length > maxQueueSize)
-          processingQueue.current.shift()
-        const latestFrame =
-          processingQueue.current[processingQueue.current.length - 1]
-        if (latestFrame && !isProcessing) {
-          processFrame(latestFrame.frameId, latestFrame.captureTs).then(
-            (result) => {
-              if (result && result.detections.length > 0) {
-                drawDetections(
-                  ctx,
-                  result.detections,
-                  canvas.width,
-                  canvas.height,
-                )
-              }
-            },
-          )
-        } else if (modelState.mode === 'server' && isProcessing) {
-          // Skip this frame for server mode to avoid queue buildup
-          console.log(`Skipping frame ${frameIdCounter.current} - server busy`)
-        }
+        const frameId = frameIdCounter.current
+        const captureTs = currentTime
+
+        // Process the frame to get new detections, but don't draw here
+        processFrame(frameId, captureTs)
       }
+
       animationFrameRef.current = requestAnimationFrame(drawFrame)
     }
+
     drawFrame()
   }
 
@@ -561,7 +580,7 @@ export default function DesktopHost() {
           />
         )}
         {/* Debug Info */}
-        {remoteStream && <DebugInfo remoteStream={remoteStream} />}
+        {/* {remoteStream && <DebugInfo remoteStream={remoteStream} />} */}
         {/* Video Display */}
         <div className="bg-white rounded-lg shadow-md p-6">
           <h2 className="text-xl font-semibold mb-4">

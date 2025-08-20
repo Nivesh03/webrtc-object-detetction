@@ -130,6 +130,8 @@ class ObjectDetectionService {
     websocketUrl: 'ws://localhost:8081/ws',
     webrtcUrl: 'http://localhost:8081/offer',
   }
+  private ws: WebSocket | null = null
+  private pendingRequests = new Map<string, (result: DetectionResult) => void>()
 
   async initialize(
     mode: DetectionMode = 'wasm',
@@ -199,12 +201,11 @@ class ObjectDetectionService {
   }
 
   private async initializeServerMode(): Promise<void> {
-    // Check if server is available
+    // Check if server is available via HTTP health check first
     try {
       const response = await fetch(`${this.serverConfig.serverUrl}/health`)
+      if (!response.ok) throw new Error(`Health check failed: ${response.status}`)
       const health = await response.json()
-      console.log('Server health:', health)
-
       if (!health.detector_ready) {
         console.warn('Server detector not ready, but continuing...')
       }
@@ -215,7 +216,36 @@ class ObjectDetectionService {
       )
     }
 
-    console.log('Server-based object detection initialized')
+    // Establish persistent WebSocket connection
+    return new Promise((resolve, reject) => {
+      this.ws = new WebSocket(this.serverConfig.websocketUrl)
+
+      this.ws.onopen = () => {
+        console.log('WebSocket connection established for server mode.')
+        resolve()
+      }
+
+      this.ws.onerror = (err) => {
+        console.error('WebSocket error:', err)
+        reject(new Error('WebSocket connection failed.'))
+      }
+
+      this.ws.onmessage = (event) => {
+        const result: DetectionResult = JSON.parse(event.data)
+        // console.log('Received from server:', result); // Log the received data
+        const callback = this.pendingRequests.get(result.frame_id.toString())
+        if (callback) {
+          callback(result)
+          this.pendingRequests.delete(result.frame_id.toString())
+        }
+      }
+
+      this.ws.onclose = () => {
+        console.log('WebSocket connection closed.')
+        this.isInitialized = false
+        this.ws = null
+      }
+    })
   }
 
   async detect(
@@ -234,83 +264,49 @@ class ObjectDetectionService {
     }
   }
 
-  private async detectServer(
+  private detectServer(
     imageElement: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement,
     frameId: string | number,
     captureTs: number,
   ): Promise<DetectionResult> {
-    // For server mode, we'll use a much more efficient approach
-    // Instead of sending full images, we'll send smaller, compressed data
-    try {
-      console.log(`Processing frame ${frameId} with server mode (optimized)`)
-
-      // Convert image to canvas and get image data
-      const canvas = document.createElement('canvas')
-      const ctx = canvas.getContext('2d')!
-
-      // Use much smaller resolution for server processing to reduce latency
-      canvas.width = 320
-      canvas.height = 240
-
-      // Draw image to canvas
-      ctx.drawImage(imageElement, 0, 0, canvas.width, canvas.height)
-
-      // Convert to blob with higher compression
-      const blob = await new Promise<Blob>((resolve) => {
-        canvas.toBlob((blob) => resolve(blob!), 'image/jpeg', 0.5) // Lower quality for speed
-      })
-
-      // Send to server via HTTP POST
-      const formData = new FormData()
-      formData.append('image', blob, 'frame.jpg')
-      formData.append('frame_id', frameId.toString())
-      formData.append('capture_ts', captureTs.toString())
-
-      const startTime = Date.now()
-      const response = await fetch(`${this.serverConfig.serverUrl}/detect`, {
-        method: 'POST',
-        body: formData,
-      })
-
-      if (!response.ok) {
-        throw new Error(`Server responded with ${response.status}`)
+    return new Promise(async (resolve, reject) => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        return reject(new Error('WebSocket is not connected.'))
       }
 
-      const result: DetectionResult = await response.json()
-      const endTime = Date.now()
-      console.log('Raw detection result from server:', result)
-      if (result.detections && result.detections.length > 0) {
-        console.log('First detection:', result.detections[0])
-      }
-      console.log(
-        `Frame ${frameId} processed by FastAPI server in ${endTime - startTime}ms, found ${result.detections.length} detections`,
-      )
+      try {
+        const canvas = document.createElement('canvas')
+        const ctx = canvas.getContext('2d')!
+        canvas.width = 320
+        canvas.height = 240
+        ctx.drawImage(imageElement, 0, 0, canvas.width, canvas.height)
 
-      // FastAPI returns Pydantic models, ensure compatibility
-      return {
-        frame_id: result.frame_id,
-        capture_ts: result.capture_ts,
-        recv_ts: result.recv_ts,
-        inference_ts: result.inference_ts,
-        detections: result.detections.map((det) => ({
-          label: det.label,
-          score: det.score,
-          xmin: det.xmin,
-          ymin: det.ymin,
-          xmax: det.xmax,
-          ymax: det.ymax,
-        })),
+        const blob = await new Promise<Blob>((res) => {
+          canvas.toBlob((b) => res(b!), 'image/jpeg', 0.5)
+        })
+
+        // Prepare message: 8-byte frameId + 8-byte timestamp + image data
+        const frameIdBytes = new TextEncoder().encode(frameId.toString().padEnd(8, ' '))
+        const tsBytes = new ArrayBuffer(8)
+        new DataView(tsBytes).setBigUint64(0, BigInt(captureTs), false)
+
+        const message = new Blob([frameIdBytes, tsBytes, blob])
+
+        this.pendingRequests.set(frameId.toString(), resolve)
+        this.ws.send(message)
+
+        // Timeout to prevent memory leaks
+        setTimeout(() => {
+          if (this.pendingRequests.has(frameId.toString())) {
+            this.pendingRequests.delete(frameId.toString())
+            reject(new Error(`Request for frame ${frameId} timed out`))
+          }
+        }, 5000) // 5 second timeout
+
+      } catch (error) {
+        reject(error)
       }
-    } catch (error) {
-      console.error('Server detection failed:', error)
-      return {
-        frame_id: frameId,
-        capture_ts: captureTs,
-        recv_ts: Date.now(),
-        inference_ts: Date.now(),
-        detections: [],
-      }
-    }
+    })
   }
 
   private async detectWasm(
@@ -567,6 +563,13 @@ class ObjectDetectionService {
       this.model = null
     }
 
+    // Close WebSocket connection
+    if (this.ws) {
+      this.ws.close()
+      this.ws = null
+    }
+
+    this.pendingRequests.clear()
     this.isInitialized = false
   }
 }

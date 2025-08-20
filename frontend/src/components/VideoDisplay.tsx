@@ -14,8 +14,8 @@ const VideoDisplay: React.FC<VideoDisplayProps> = ({ videoRef, canvasRef, remote
   <div className="relative bg-black rounded-lg overflow-hidden" style={{ aspectRatio: '16/9' }}>
     {remoteStream ? (
       <>
-        <video ref={videoRef} autoPlay playsInline muted={false} className="hidden" />
-        <canvas ref={canvasRef} className="w-full h-full object-cover" />
+        <video ref={videoRef} autoPlay playsInline muted={false} className="w-full h-full object-cover" />
+        <canvas ref={canvasRef} className="absolute top-0 left-0 w-full h-full object-cover" />
         <div className="absolute top-2 right-2 space-x-2">
           <button onClick={onManualPlay} className="px-2 py-1 bg-blue-500 text-white text-xs rounded">Play</button>
           <button onClick={onReload} className="px-2 py-1 bg-green-500 text-white text-xs rounded">Reload</button>

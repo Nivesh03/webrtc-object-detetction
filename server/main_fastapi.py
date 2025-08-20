@@ -67,8 +67,8 @@ class ObjectDetector:
         self.model_path = model_path
         self.session = None
         self.input_shape = (640, 640)
-        self.confidence_threshold = 0.3
-        self.nms_threshold = 0.5
+        self.confidence_threshold = 0.55
+        self.nms_threshold = 0.6
         
         # Pre-allocate arrays for better performance
         self._input_tensor = None
@@ -306,52 +306,42 @@ app.add_middleware(
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
-    """Optimized WebSocket endpoint for detection results"""
+    """Optimized WebSocket endpoint for bi-directional detection"""
     await manager.connect(websocket)
     try:
         while True:
-            # Keep connection alive and handle any incoming messages
-            data = await websocket.receive_text()
-            logger.debug(f"Received WebSocket message: {data}")
+            # Receive frame data from the client
+            data = await websocket.receive_bytes()
+            
+            # The first part of the message is the frame_id (8 bytes) and capture_ts (8 bytes)
+            frame_id_bytes = data[:8]
+            capture_ts_bytes = data[8:16]
+            image_data = data[16:]
+
+            frame_id = frame_id_bytes.decode('utf-8').strip()
+            capture_ts = int.from_bytes(capture_ts_bytes, 'big')
+
+            # Decode image
+            nparr = np.frombuffer(image_data, np.uint8)
+            img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+
+            if img is None:
+                logger.warning(f"Received invalid image data for frame {frame_id}")
+                continue
+
+            # Run detection
+            result = await detector.detect(img, frame_id, capture_ts)
+            
+            # Send the result back over the same websocket
+            await websocket.send_json(result.dict())
+
     except WebSocketDisconnect:
         manager.disconnect(websocket)
     except Exception as e:
         logger.error(f"WebSocket error: {e}")
         manager.disconnect(websocket)
 
-@app.post("/detect", response_model=DetectionResult)
-async def detect_image(
-    image: UploadFile = File(...),
-    frame_id: str = Form(...),
-    capture_ts: Optional[int] = Form(None)
-):
-    """Optimized image detection endpoint"""
-    if capture_ts is None:
-        capture_ts = int(time.time() * 1000)
-    
-    try:
-        # Read image data efficiently
-        image_data = await image.read()
-        
-        # Decode image
-        nparr = np.frombuffer(image_data, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        
-        if img is None:
-            raise HTTPException(status_code=400, detail="Invalid image data")
-        
-        # Run detection
-        result = await detector.detect(img, frame_id, capture_ts)
-        
-        # Send to WebSocket connections asynchronously
-        if manager.active_connections:
-            asyncio.create_task(manager.send_json(result.dict()))
-        
-        return result
-        
-    except Exception as e:
-        logger.error(f"Detection endpoint error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.get("/health", response_model=HealthResponse)
 async def health_check():
