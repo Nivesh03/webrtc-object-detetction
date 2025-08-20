@@ -18,7 +18,6 @@ docker --version >nul 2>&1
 if errorlevel 1 (
     echo ERROR: Docker is required but not installed.
     echo Please install Docker Desktop from: https://docs.docker.com/desktop/windows/
-    pause
     exit /b 1
 )
 
@@ -31,11 +30,11 @@ REM Build and start services based on mode
 if "%MODE%"=="server" (
     echo Starting WASM + Server mode...
     
-    REM Download model if it doesn't exist
+    REM Check if the model exists
     if not exist "server\models\yolov8n.onnx" (
-        echo Downloading YOLOv8 model...
-        mkdir models 2>nul
-        echo Please wait while the model downloads...
+        echo ERROR: Model file not found in server\models\.
+        echo Please download the yolov8n.onnx model and place it there.
+        exit /b 1
     )
     
     docker-compose --profile server up --build -d
@@ -71,4 +70,3 @@ echo.
 echo To view logs:
 echo    docker-compose logs -f
 echo.
-pause

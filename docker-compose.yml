@@ -33,7 +33,9 @@ services:
     volumes:
       - ./server:/app/server
       - ./models:/app/models
-      - ./*.py:/app/
+      - ./install_model.py:/app/install_model.py
+      - ./run_fastapi_server.py:/app/run_fastapi_server.py
+      - ./start_dev.py:/app/start_dev.py
     networks:
       - webrtc-network
     profiles:

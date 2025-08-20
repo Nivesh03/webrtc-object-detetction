@@ -45,14 +45,10 @@ Stop conflicting services or use:
 docker-compose down
 ```
 
-### Unicode/Emoji Display Issues
-The batch files have been updated to use plain text without special characters for maximum compatibility.
-
 ### Model Download Issues (Server Mode)
-If the YOLOv8 model fails to download automatically:
 
 1. Create a `models` folder
-2. Download manually from: https://github.com/ultralytics/assets/releases/download/v0.0.0/yolov8n.onnx
+2. Download a yolov8 model manually from: https://github.com/ultralytics/assets/releases/
 3. Save as `models\yolov8n.onnx`
 
 ## Benchmarking

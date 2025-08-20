@@ -1,0 +1,33 @@
+{
+  "timestamp": "2025-08-20T13:14:07.282Z",
+  "duration_seconds": 30.053,
+  "frames": {
+    "total": 404,
+    "withDetections": 404,
+    "detectionRate": 1
+  },
+  "fps": {
+    "current": 16.666666666666668,
+    "avg": 13.44291751239477,
+    "min": 10.989010989010989,
+    "max": 16.666666666666668
+  },
+  "latency_ms": {
+    "e2e": {
+      "median": 58,
+      "p95": 64,
+      "p99": 67
+    },
+    "inference": {
+      "median": 58,
+      "p95": 64,
+      "p99": 67
+    },
+    "network": {
+      "median": 0,
+      "p95": 0,
+      "p99": 1
+    }
+  },
+  "bandwidth_estimate_bps": 37791037.66543773
+}
