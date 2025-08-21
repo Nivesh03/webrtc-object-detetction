@@ -73,7 +73,7 @@ function PhoneClient() {
       }
 
       // Connect to signaling server
-      const ws = new ReconnectingWebSocket('ws://192.168.1.6:3001')
+      const ws = new ReconnectingWebSocket('ws://localhost:3001')
 
       // Create peer connection
       const peerConnection = new RTCPeerConnection(rtcConfiguration)

@@ -174,7 +174,7 @@ export default function DesktopHost() {
       const peerConnection = new RTCPeerConnection(rtcConfiguration)
       peerConnectionRef.current = peerConnection
       const offerId = generateShortId(8)
-      const ws = new ReconnectingWebSocket('ws://192.168.1.6:3001')
+      const ws = new ReconnectingWebSocket('ws://localhost:3001')
       let joinedCount = 0
       let offerSent = false
       ws.onopen = () => {
@@ -258,7 +258,7 @@ export default function DesktopHost() {
           )
         }
       }
-      const localIp = '192.168.1.6'
+      const localIp = 'localhost'
       const port = 3000
       const baseUrl = `http://${localIp}:${port}`
       const connectionUrl = `${baseUrl}/phone?offerId=${offerId}`
